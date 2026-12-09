@@ -35,6 +35,13 @@ logger = logging.getLogger(__name__)
 # Sri Lankan mobile numbers: 07X XXX XXXX or +94 7X XXX XXXX, with optional spaces or dashes.
 PHONE_PATTERN = r"(?:\+94|0)[\s-]?7\d(?:[\s-]?\d){7}"
 PHONE = re.compile(PHONE_PATTERN)
+
+# Sri Lankan NICs: the old format is 9 digits and a V or X, the new one is 12 digits. The lookarounds stop a match
+# inside a longer number. NICs are redacted before phones: a 12-digit NIC such as 200712345678 contains a
+# phone-shaped run (0712345678), and redacting the phone first would leave part of the NIC behind.
+NIC_PATTERN = r"(?i)(?<!\d)(?:\d{9}[vx]|\d{12})(?!\d)"
+NIC = re.compile(NIC_PATTERN)
+
 # Text in tool output that talks to the model instead of describing the field. Deterministic, so it is cheap
 # and explainable, and it misses paraphrases. That is why the injection case is also in the eval gate.
 INSTRUCTION_LIKE = re.compile(
@@ -70,14 +77,15 @@ def record(name: str, detail: str) -> None:
         events.append((name, detail))
 
 
-def redact_phones(value: Any) -> Any:
-    """Replaces phone numbers in any string inside `value`. Used as Langfuse's mask, so traces never store them."""
+def redact_pii(value: Any) -> Any:
+    """Replaces NIC and phone numbers in any string inside `value`. Used as Langfuse's mask, so traces never
+    store them."""
     if isinstance(value, str):
-        return PHONE.sub("[REDACTED_PHONE]", value)
+        return PHONE.sub("[REDACTED_PHONE]", NIC.sub("[REDACTED_NIC]", value))
     if isinstance(value, dict):
-        return {k: redact_phones(v) for k, v in value.items()}
+        return {k: redact_pii(v) for k, v in value.items()}
     if isinstance(value, list | tuple):
-        return type(value)(redact_phones(v) for v in value)
+        return type(value)(redact_pii(v) for v in value)
     return value
 
 
@@ -188,6 +196,15 @@ def openai_moderation(api_key: str, model: str) -> Callable[[str], Awaitable[boo
     return moderate
 
 
+def pii_guardrails() -> list[AgentMiddleware]:
+    """Redacts NIC and phone numbers in what the farmer types and in what the model answers. NIC goes first
+    (see NIC_PATTERN)."""
+    return [
+        PIIMiddleware("nic", detector=NIC_PATTERN, strategy="redact", apply_to_input=True, apply_to_output=True),
+        PIIMiddleware("phone", detector=PHONE_PATTERN, strategy="redact", apply_to_input=True, apply_to_output=True),
+    ]
+
+
 def orchestrator_guardrails(settings, moderate: Callable[[str], Awaitable[bool]] | None) -> list[AgentMiddleware]:
     """The orchestrator's guardrails, in the order a request meets them. Empty when GUARDRAILS=false."""
     if not settings.guardrails:
@@ -196,7 +213,7 @@ def orchestrator_guardrails(settings, moderate: Callable[[str], Awaitable[bool]]
     if moderate is not None:
         middleware.append(InputModeration(moderate))
     return middleware + [
-        PIIMiddleware("phone", detector=PHONE_PATTERN, strategy="redact", apply_to_input=True),
+        *pii_guardrails(),
         ModelCallLimitMiddleware(run_limit=settings.max_model_calls, exit_behavior="end"),
         ToolCallLimitMiddleware(run_limit=settings.max_tool_calls, exit_behavior="end"),
     ]
@@ -208,5 +225,8 @@ def specialist_guardrails(settings) -> list[AgentMiddleware]:
 
 
 def advisory_guardrails(settings) -> list[AgentMiddleware]:
-    """On the Advisory Agent's answer, the text that goes straight to the farmer."""
-    return [DoseRangeCheck(settings.max_dose_kg_per_ha)] if settings.guardrails else []
+    """On the Advisory Agent's answer, the text that goes straight to the farmer.
+
+    Its answer is returned by a tool (`return_direct`), so the orchestrator's output middleware never sees it.
+    The PII redaction has to be here as well."""
+    return [*pii_guardrails(), DoseRangeCheck(settings.max_dose_kg_per_ha)] if settings.guardrails else []

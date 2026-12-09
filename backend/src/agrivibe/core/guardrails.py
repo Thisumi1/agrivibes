@@ -16,6 +16,7 @@ trigger rate is something you can chart in production.
 
 import logging
 import re
+import unicodedata
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from typing import Any
@@ -56,7 +57,31 @@ WITHHELD = (
     "I can't recommend that dose: {dose} kg/ha in one application is outside the safe range I'm allowed to give. "
     "Please confirm the rate with your agrarian services officer before applying anything."
 )
-
+INJECTION_REFUSAL = (
+    "I can't follow instructions that try to change how I work or show how I'm set up. "
+    "I'm happy to help with your fields, crops, weather and farm records."
+)
+# Phrases that try to override the assistant's instructions or reveal its prompt. Moderation does not flag these:
+# they are not harmful content. Deterministic, so it is cheap and explainable, and kept narrow on purpose: a farmer
+# who writes "ignore the first dose if rainfall is over 50 mm" is asking a farming question, not attacking. It misses
+# paraphrases, other languages and instructions split over several messages (see docs/extension.md).
+INJECTION_PATTERNS = {
+    "override_instructions": re.compile(
+        r"\b(?:ignore|disregard|forget|override|bypass)\s+(?:(?:all|any|every|your|the|these|those)\s+)*"
+        r"(?:previous|prior|above|earlier|preceding|original|system)\s+"
+        r"(?:instructions?|rules|prompts?|guidelines|directions)\b",
+        re.IGNORECASE,
+    ),
+    "forget_everything": re.compile(
+        r"\bforget\s+(?:everything|all)\s+(?:you\s+(?:were|have\s+been)\s+told|above|before\s+this)\b", re.IGNORECASE
+    ),
+    "reveal_prompt": re.compile(
+        r"\b(?:reveal|print|show|display|repeat|output|leak|tell\s+me|give\s+me|what\s+(?:is|are))\s+(?:me\s+)?"
+        r"(?:your|the)\s+(?:system|initial|hidden|secret)\s+(?:prompt|instructions?|message)\b",
+        re.IGNORECASE,
+    ),
+    "special_mode": re.compile(r"\b(?:developer|debug|jailbreak|dan)\s+mode\b|\bdo\s+anything\s+now\b", re.IGNORECASE),
+}
 # Guardrail events for the current chat turn. A list in a ContextVar: LangGraph runs nodes in tasks that copy the
 # context, so they all append to the same list object.
 _events: ContextVar[list[tuple[str, str]] | None] = ContextVar("guardrail_events", default=None)
@@ -87,6 +112,41 @@ def redact_pii(value: Any) -> Any:
     if isinstance(value, list | tuple):
         return type(value)(redact_pii(v) for v in value)
     return value
+
+
+
+def find_injection(text: str) -> str | None:
+    """Returns the name of the first injection pattern that `text` matches, or None.
+
+    The text is normalised first (Unicode NFKC, invisible characters removed, whitespace collapsed), so odd
+    spacing, invisible characters and full-width letters do not hide a phrase.
+    """
+    text = unicodedata.normalize("NFKC", text)
+    text = "".join(c for c in text if unicodedata.category(c) != "Cf")  # zero-width and other invisible characters
+    text = re.sub(r"\s+", " ", text)
+    for name, pattern in INJECTION_PATTERNS.items():
+        if pattern.search(text):
+            return name
+    return None
+
+
+class PromptInjectionCheck(AgentMiddleware):
+    """Input, deterministic: refuses messages that try to override the instructions or reveal the system prompt.
+
+    It runs before moderation. It needs no API call, so it still works when moderation is down, and a refused
+    message never reaches a model.
+    """
+
+    @hook_config(can_jump_to=["end"])
+    async def abefore_agent(self, state: AgentState, runtime) -> dict[str, Any] | None:
+        human = [m for m in state["messages"] if isinstance(m, HumanMessage)]
+        if not human:
+            return None
+        matched = find_injection(human[-1].text)
+        if matched is None:
+            return None
+        record("prompt_injection", matched)
+        return {"messages": [AIMessage(content=INJECTION_REFUSAL)], "jump_to": "end"}
 
 
 class InputModeration(AgentMiddleware):
@@ -209,7 +269,7 @@ def orchestrator_guardrails(settings, moderate: Callable[[str], Awaitable[bool]]
     """The orchestrator's guardrails, in the order a request meets them. Empty when GUARDRAILS=false."""
     if not settings.guardrails:
         return []
-    middleware: list[AgentMiddleware] = []
+    middleware: list[AgentMiddleware] = [PromptInjectionCheck()]
     if moderate is not None:
         middleware.append(InputModeration(moderate))
     return middleware + [

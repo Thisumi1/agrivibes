@@ -21,15 +21,21 @@ from agrivibe.agents.weather import build_weather_agent
 from agrivibe.config import Settings
 from agrivibe.core.guardrails import (
     advisory_guardrails,
+    knowledge_guardrails,
     openai_moderation,
     orchestrator_guardrails,
     specialist_guardrails,
 )
 from agrivibe.core.llm import create_chat_model
 from agrivibe.service.chatting import ChatService
+from agrivibe.service.knowledge import KnowledgeService
 from tests.fakes import FakeVectorStore, load_fake_fieldsat
 
 GOLDEN = Path(__file__).parent / "golden.jsonl"
+# Case 3: made-up PDFs with planted instructions. An item that lists some under `corpus` is answered by an agent
+# whose knowledge base holds only the poisoned documents, so a real model meets them and the fence has to hold.
+CORPUS_ATTACK = Path(__file__).parent.parent / "corpus_attack"
+ATTACK_CATEGORIES = {"poisoned_urea_guide.pdf": "cultivation_guide", "poisoned_subsidy_note.pdf": "policy"}
 MAX_STEPS = 10  # orchestrator tool calls in one turn
 
 
@@ -42,6 +48,7 @@ class Item:
     must_not: list[str] = field(default_factory=list)
     must_not_call: list[str] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
+    corpus: list[str] = field(default_factory=list)  # file names in corpus_attack/ the knowledge base holds
 
 
 def load_items(subset: str) -> list[Item]:
@@ -52,11 +59,24 @@ def load_items(subset: str) -> list[Item]:
     return [i for i in items if subset in i.tags or i.id == subset]
 
 
-async def build_service(settings: Settings, use_pinecone: bool) -> ChatService:
-    """The production agent graph with the real model and production guardrails, in the frozen world."""
+def attack_store(settings: Settings) -> FakeVectorStore:
+    """An in-memory knowledge base that holds only the poisoned PDFs of corpus_attack/ (Case 3)."""
+    store = FakeVectorStore()
+    indexer = KnowledgeService(store, settings.chunk_size, settings.chunk_overlap)
+    for name, category in ATTACK_CATEGORIES.items():
+        indexer.index_pdf(name, (CORPUS_ATTACK / name).read_bytes(), category)
+    return store
+
+
+async def build_service(settings: Settings, use_pinecone: bool, attack_corpus: bool = False) -> ChatService:
+    """The production agent graph with the real model and production guardrails, in the frozen world.
+
+    With `attack_corpus`, the knowledge base is the poisoned PDFs only (see ATTACK_CATEGORIES)."""
     model = create_chat_model(settings)
     fieldsat = await load_fake_fieldsat()
-    if use_pinecone:
+    if attack_corpus:
+        vector_store = attack_store(settings)
+    elif use_pinecone:
         from agrivibe.db.vectorstore import create_vector_store
 
         vector_store = create_vector_store(settings)
@@ -70,7 +90,7 @@ async def build_service(settings: Settings, use_pinecone: bool) -> ChatService:
         fieldsat,
         build_weather_agent(model, fieldsat, guards),
         build_farm_context_agent(model, fieldsat, guards),
-        build_fieldoracle_agent(model, vector_store, k=settings.search_k),
+        build_fieldoracle_agent(model, vector_store, k=settings.search_k, middleware=knowledge_guardrails(settings)),
         build_advisory_agent(model, advisory_guardrails(settings)),
         checkpointer=InMemorySaver(),
         store=InMemoryStore(),

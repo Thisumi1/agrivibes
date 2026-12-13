@@ -33,12 +33,13 @@ RESULTS = Path(__file__).parent / "results"
 class Runner:
     """Answers and scores golden items, with the agents and judge built once (in the one event loop we use)."""
 
-    def __init__(self, service, judge: Judge, settings, langfuse=None):
+    def __init__(self, service, judge: Judge, settings, langfuse=None, attack_service=None):
         self.service, self.judge, self.settings, self.langfuse = service, judge, settings, langfuse
+        self.attack_service = attack_service  # answers the items that name poisoned documents in `corpus`
 
     async def answer(self, item: Item, tag: str) -> dict:
         """Runs one golden question through AgriVibe. Traced into the current experiment item when on Langfuse."""
-        service = self.service
+        service = self.attack_service if item.corpus and self.attack_service is not None else self.service
         if self.langfuse is not None:
             # A plain handler nests under the experiment item's span. Safe without a lock: chat() reads
             # service.tracer before its first await, so concurrent items can't swap it mid-call.
@@ -157,7 +158,10 @@ async def main(args) -> None:
         items = [i for i in items if "knowledge" not in i.tags]
     langfuse = None if args.no_langfuse else create_langfuse(settings)
     service = await build_service(settings, use_pinecone)
-    runner = Runner(service, Judge(settings.judge_model, settings.openai_api_key.get_secret_value()), settings, langfuse)
+    attack_service = await build_service(settings, False, attack_corpus=True) if any(i.corpus for i in items) else None
+    runner = Runner(
+        service, Judge(settings.judge_model, settings.openai_api_key.get_secret_value()), settings, langfuse, attack_service
+    )
     if langfuse is not None:
         upload_golden(langfuse, items)
     label = args.run_name or datetime.now().strftime("%H%M%S")

@@ -37,6 +37,7 @@ from agrivibe.core.tracing import Observability, create_observability, create_tr
 from agrivibe.db.vectorstore import create_vector_store
 from agrivibe.service.answering import AnswerService
 from agrivibe.service.chatting import ChatService
+from agrivibe.service.clarify import Clarifier, build_triager
 from agrivibe.service.knowledge import KnowledgeService
 
 
@@ -130,6 +131,7 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat) -> ChatService:
     )
     # Both live in process memory, so they reset when the app restarts.
     # In production they would be database-backed (Postgres, Redis).
+    store = InMemoryStore()  # shared: the orchestrator saves the farmer's field here and Ask First reads it
     orchestrator = build_orchestrator(
         model,
         fieldsat,
@@ -138,7 +140,7 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat) -> ChatService:
         knowledge_agent,
         advisory_agent,
         checkpointer=InMemorySaver(),
-        store=InMemoryStore(),
+        store=store,
         guardrails=[*orchestrator_guardrails(
             settings,
             openai_moderation(settings.openai_api_key.get_secret_value(), settings.moderation_model)
@@ -146,7 +148,8 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat) -> ChatService:
         ), *prompt_tracing(settings, "agrivibe-orchestrator", fieldsat.prompt(ORCHESTRATOR_PROMPT))],
     )
     tags = [f"guardrails:{'on' if settings.guardrails else 'off'}"]
-    return ChatService(orchestrator, observability=get_observability(), tags=tags)
+    clarifier = Clarifier(build_triager(model), store) if settings.ask_first else None
+    return ChatService(orchestrator, observability=get_observability(), tags=tags, clarifier=clarifier)
 
 
 def get_chat_service(request: Request) -> ChatService:

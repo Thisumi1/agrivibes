@@ -4,10 +4,11 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, BaseMessage
 
 from agrivibe.agents.orchestrator.memory import FarmerContext
-from agrivibe.core.guardrails import start_recording
+from agrivibe.core.guardrails import find_injection, start_recording
 from agrivibe.core.tracing import Observability, run_config
 from agrivibe.models.chat import ChatResponse
 from agrivibe.service.answering import current_turn
+from agrivibe.service.clarify import Clarifier
 
 
 def tools_called(messages: list[BaseMessage]) -> list[str]:
@@ -32,6 +33,7 @@ class ChatService:
         tracer: BaseCallbackHandler | None = None,
         observability: Observability | None = None,
         tags: list[str] | None = None,
+        clarifier: Clarifier | None = None,
     ):
         """Initializes the service.
 
@@ -40,11 +42,14 @@ class ChatService:
             tracer: A callback handler to trace with, or None. Tests pass a recording one.
             observability: Langfuse, one trace per turn with a known id (Lesson 3). Takes precedence over `tracer`.
             tags: Tags for every trace, for example ["guardrails:on"].
+            clarifier: Asks the farmer for a missing field or problem before any agent runs (Ask First).
+            None turns it off.
         """
         self.orchestrator = orchestrator
         self.tracer = tracer
         self.observability = observability
         self.tags = tags or []
+        self.clarifier = clarifier
 
     async def chat(self, message: str, user_id: str, thread_id: str | None = None) -> ChatResponse:
         """Sends one message to the orchestrator and returns its reply.
@@ -63,9 +68,24 @@ class ChatService:
         if self.observability is not None:
             trace_id, tracer = self.observability.new_trace()
         events = start_recording()  # guardrails and tool errors append here during the run
+        to_orchestrator = message
+        # Ask First. A message that looks like an attack skips it: the orchestrator's guardrails refuse it.
+        if self.clarifier is not None and find_injection(message) is None:
+            review = await self.clarifier.review(
+                message, user_id, thread_id, run_config("clarify", thread_id, tracer, user_id, self.tags)
+            )
+            if review.question is not None or review.reply is not None:
+                if self.observability is not None and trace_id is not None:
+                    self.observability.record_events(trace_id, events)
+                return ChatResponse(
+                    message=message, user_id=user_id, thread_id=thread_id,
+                    status="needs_clarification" if review.question is not None else "answered",
+                    answer=review.question or review.reply, tools_called=[], requirements=None, findings={}, trace_id=trace_id,
+                )
+            to_orchestrator = review.message
         result = await self.orchestrator.ainvoke(
             # The empty findings clear the last question's evidence (see merge_findings).
-            {"messages": [{"role": "user", "content": message}], "findings": {}},
+            {"messages": [{"role": "user", "content": to_orchestrator}], "findings": {}},
             run_config("chat", thread_id, tracer, user_id, self.tags),
             context=FarmerContext(user_id=user_id),
         )

@@ -58,5 +58,9 @@ class Settings(BaseSettings):
     max_model_calls: int = 12
     max_tool_calls: int = 10
 
+    # Ask First (service/clarify.py): ask for a missing field or problem before any agent runs.
+    # ASK_FIRST=false sends every message straight to the orchestrator, as the baseline did.
+    ask_first: bool = True
+
     # Lesson 3: the LLM-as-judge used by evals/ and post-deployment evaluation. Pin it; change it on purpose.
     judge_model: str = "openai:gpt-5.6-luna"

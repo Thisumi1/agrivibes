@@ -65,3 +65,13 @@ def test_pending_and_failed_questions_are_shown_after_the_conversation():
 
     failed = messages.chat_messages([], failed=("Hi", "AgriVibe took too long."))
     assert failed[-1]["content"] == "⚠️ **No answer this time.** AgriVibe took too long."
+
+
+
+def test_a_question_from_ask_first_shows_that_no_agent_ran():
+    turn = Turn(message="Should I spray?", answer="Which field is this about?", tools_called=[], status="needs_clarification")
+    shown = messages.turn_messages(turn, 0)
+
+    assert [m.get("metadata", {}).get("title") for m in shown] == [None, "Needs one more detail", None]
+    assert "Which field" in shown[2]["content"]
+    assert messages.clarification(TURN) == []

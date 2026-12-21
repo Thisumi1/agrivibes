@@ -74,6 +74,7 @@ nothing, which wastes tokens and invites a guess.
 `ChatService.chat()` in `service/chatting.py` calls the Clarifier before `orchestrator.ainvoke`. If it returns a
 question or a give-up statement, the service answers directly with `tools_called=[]`. The Clarifier and the orchestrator
 share one store, wired in `dependencies.py`.
+The Gradio UI (`frontend/contracts/messages.py`) shows a "Needs one more detail" step when `status` is `needs_clarification`.
 
 ### Alternatives considered
 - **Let the orchestrator ask.** Needs no new code, but it had already started tools, and the question depends on a

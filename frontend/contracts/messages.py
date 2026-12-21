@@ -51,11 +51,16 @@ def source_list(turn: Turn) -> list[dict]:
     title = f"Used {len(turn.sources)} source{'s' if len(turn.sources) != 1 else ''}"
     return [thought(title, "\n\n".join(lines), status="done")]
 
+def clarification(turn: Turn) -> list[dict]:
+    """Ask First: when the backend asks a question instead of answering, shows that no agent has run yet."""
+    if turn.status != "needs_clarification":
+        return []
+    return [thought("Needs one more detail", "No agent was asked yet. AgriVibe needs this first, so it does not guess.", status="done")]
 
 def turn_messages(turn: Turn, n: int) -> list[dict]:
     """One turn: the farmer's question, how AgriVibe worked it out, its answer, and its sources."""
     answer = {"role": "assistant", "content": cite(turn.answer, turn.sources)}
-    return [{"role": "user", "content": turn.message}, *trace(turn, n), answer, *source_list(turn)]
+    return [{"role": "user", "content": turn.message}, *clarification(turn), *trace(turn, n), answer, *source_list(turn)]
 
 
 def answer_turns(turns: list[Turn]) -> dict[int, int]:

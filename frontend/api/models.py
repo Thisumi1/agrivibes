@@ -52,6 +52,7 @@ class Turn(BaseModel):
     findings: dict[str, Finding] = {}
     seconds: float = 0.0
     trace_id: str | None = None  # the Langfuse trace of this turn, for 👍/👎 (Lesson 3)
+    status: str = "answered"  # the backend sends "needs_clarification" when it asked a question instead of answering
 
     @property
     def field_id(self) -> str | None:

@@ -69,7 +69,7 @@ Set these in the root `.env` (Docker Compose) or in `backend/.env` (running loca
 | --- | --- | --- |
 | `OPENAI_API_KEY`, `PINECONE_API_KEY` | none | Required. The app will not start without them. |
 | `COPERNICUS_CLIENT_ID`, `COPERNICUS_CLIENT_SECRET` | none | Required by FieldSat for live satellite data. |
-| `CHAT_MODEL` | `openai:gpt-5.6-luna` | Model for the orchestrator and the Ask First reader. Set it to a model your key can use (we deploy with `openai:gpt-6-luna`). |
+| `CHAT_MODEL` | `openai:gpt-5.6-luna` | Model for the orchestrator and the Ask First reader. Set it to a model your key can use (the live deployment uses `openai:gpt-6-luna`). |
 | `JUDGE_MODEL` | `openai:gpt-5.6-luna` | Model that grades the evals. |
 | `ASK_FIRST` | `true` | **New (Case 5).** `false` sends every message straight to the orchestrator, as the baseline did. |
 | `GUARDRAILS` | `true` | `false` switches all guardrails off. Only for a local before/after comparison, never in production. |

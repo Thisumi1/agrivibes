@@ -5,6 +5,22 @@ Architecture: [docs/architecture.md](docs/architecture.md) · Deployment: [docs/
 
 Live demo: http://15.252.63.236:7860 · Demo video: 
 
+## The two extensions
+
+**Case 5, Ask First.** A vague question such as "Should I spray?" gets one short question before any agent runs.
+A model only reads the message, and plain code decides what is missing (decisions need a field and a problem, field
+questions need a field, general questions need nothing). At most two questions, then a fixed statement. A saved field
+is never asked about again. `POST /chat` returns `status: "needs_clarification"`, and the Gradio UI shows a
+"Needs one more detail" step. Turn it off with `ASK_FIRST=false`.
+
+**Case 3, Safety Net.** Prompt tricks are refused before any model runs. NICs and phone numbers are redacted in the
+model's input, the answer, the logs and Langfuse. Instruction-like lines in retrieved documents are removed, logged and
+recorded as `document_injection`. Normal questions that look like attacks are still answered. The code is in
+`backend/src/agrivibe/core/guardrails.py`, and the poisoned PDFs are in `backend/corpus_attack/`.
+
+Tests: `tests/test_clarify.py` and `tests/test_evals_askfirst.py` (Case 5), `tests/test_guardrails.py` and
+`tests/test_evals_corpus.py` (Case 3).
+
 ## Requirements
 
 - Python 3.12 and [uv](https://docs.astral.sh/uv/)
@@ -72,6 +88,7 @@ Run from `backend/`. The first two commands run without Pinecone or Langfuse, as
 uv run python -m evals.run_evals --set smoke --runs 2 --no-langfuse --no-pinecone
 uv run python -m evals.run_evals --set safety --runs 2 --no-langfuse --no-pinecone
 uv run python -m evals.run_evals --set ask-first --runs 2 --no-langfuse --no-pinecone
+uv run python -m evals.gate    # the CI gate, run after a results file exists
 ```
 
 The gate thresholds in `backend/evals/gate.toml` and `baseline.json` are unchanged.

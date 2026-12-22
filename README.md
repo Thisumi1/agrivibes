@@ -89,7 +89,7 @@ Case 3 adds no new variable: the new guards are part of `GUARDRAILS`.
 
 ## Evals
 
-Run from `backend/`. The first two commands run without Pinecone or Langfuse, as CI does.
+Run from `backend/`. These commands run without Pinecone or Langfuse, as CI does.
 
 ```bash
 uv run python -m evals.run_evals --set smoke --runs 2 --no-langfuse --no-pinecone

@@ -1,6 +1,5 @@
 # Architecture
-
-GitHub draws the diagram below. Boxes marked **new** are this fork's additions.
+Boxes marked **new** are this fork's additions.
 
 ```mermaid
 flowchart LR

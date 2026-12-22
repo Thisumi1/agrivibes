@@ -61,6 +61,13 @@ docker compose up -d --build
 The app runs at http://localhost:7860.
 
 ## Tests
+Run each folder's tests with `uv run pytest`, no keys or network needed (they use fakes):
+
+```bash
+cd backend && uv run pytest
+cd frontend && uv run pytest
+cd fieldsat && uv run pytest
+```
 ## Configuration
 
 Set these in the root `.env` (Docker Compose) or in `backend/.env` (running locally). Only the first four are secrets.
@@ -93,8 +100,4 @@ uv run python -m evals.gate    # the CI gate, run after a results file exists
 
 The gate thresholds in `backend/evals/gate.toml` and `baseline.json` are unchanged.
 
-```bash
-cd backend && uv run pytest
-cd frontend && uv run pytest
-cd fieldsat && uv run pytest
-```
+

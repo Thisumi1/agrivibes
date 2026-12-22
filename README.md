@@ -3,7 +3,7 @@ This fork extends AgriVibe with two cases: **Safety Net** (Case 3) and **Ask Fir
 Design notes: [docs/extension.md](docs/extension.md) · Evaluation: [docs/evaluation.md](docs/evaluation.md) ·
 Architecture: [docs/architecture.md](docs/architecture.md) · Deployment: [docs/deployment.md](docs/deployment.md)
 
-Live demo: http://15.252.63.236:7860 · Demo video: 
+Live demo: http://15.252.63.236:7860 · Demo video: https://drive.google.com/file/d/1PQwRNkL629jyowsuDdpzJJhw_MqtNmQ8/view?usp=drive_link
 
 ## The two extensions
 
